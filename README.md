@@ -269,10 +269,13 @@ Searches, lists, streams and downloads then use only that one, until you choose 
 | --- | --- | --- |
 | **TopCinema** (default) | Recent films and series | Arabic, in the picture. The app adds no others |
 | **Internet Archive** | Older films and series that are free to share | You choose: online, or those of the video |
+| **FMovies** | A large catalogue of films and series | You choose: searched online, or none |
+| **Embeds** | Films and series from embed players | You choose: searched online, or none |
 | **My videos** | Files you already have | You choose: inside the file, beside it, or online |
 
 `/last-eps`, `/last-mv` and `/collections` need lists that only TopCinema has, so they are hidden with the
-other two. In the same way, `/popular`, `/best`, `/surprise` and `/decades` appear only with Internet Archive.
+others. In the same way, `/popular`, `/best`, `/surprise` and `/decades` appear only with Internet Archive
+and Embeds.
 `/browse` shows what each provider has.
 
 History, Watch Later and the library keep everything you saved. A title from another provider shows its
@@ -292,6 +295,33 @@ and Watch Later work as for every other title. No account or key is needed.
   this video**. Those written by a computer are marked, because they have mistakes.
 - The service is slow. A list can take half a minute the first time.
 
+## FMovies
+
+[FMovies](https://ww5.fmovies.co) carries a very large catalogue of films and series with no text
+burned into the picture. Choose it with `/fmovies`, or in `/provider`. Search uses the site's own
+index, cached for a day, so the first search downloads about 4 MB and later ones are instant.
+
+- **Subtitles:** none are in the picture. Pick a language in `/settings` and the app finds matching
+  subtitles online while the video opens, or pick none and watch as it is.
+- **Playback depends on the site's player host.** The app builds the same player addresses the
+  site's own pages open. When that host is down or shows a placeholder, its servers are shown as
+  unavailable instead of failing silently; the catalogue and search keep working.
+- The site changes addresses often. Several mirrors are tried in turn, and a title keeps the same
+  history and downloads whichever mirror served it.
+
+## Embeds
+
+**Embeds** searches the [Cinemeta](https://v3-cinemeta.strem.io) catalogue (no account or key) and
+plays each film or episode from an embed player such as Vidrift. Choose it with `/embeds`, or in
+`/provider`. These videos have no text in the picture, so subtitles are entirely your choice.
+
+- **Subtitles:** searched online by title and year, or none. Downloads save them beside the video
+  as soft subtitle files, exactly as with Internet Archive.
+- **Downloads** use the direct HLS link behind the embed page, so a film downloads as one file
+  through the usual download extra.
+- The embed players are third-party hosts and come and go. A server that cannot be opened is
+  reported as unavailable; another provider may have the same title.
+
 ## My videos
 
 This provider plays films and series you already have on this computer or on a USB disk. Choose a folder once,
@@ -308,7 +338,7 @@ next episode and Watch Later.
 
 ## Subtitles
 
-These options appear with Internet Archive and My videos. TopCinema videos already have Arabic text in
+These options appear with Internet Archive, FMovies, Embeds and My videos. TopCinema videos already have Arabic text in
 the picture, so the app shows them as they are.
 
 - **For every video:** choose a language under **Subtitles** in `/settings` and turn on **Find

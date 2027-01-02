@@ -292,7 +292,7 @@ class CinemaCLI(ListScreens, HomeScreens, SearchScreens, TitleScreens, PlaybackS
             '/t': '/last-mv', '/trending': '/last-mv',
             '/theme': '/theme', '/v': '/version', '/help': '/help',
             '/f': '/folder', '/folder': '/folder',
-            '/p': '/provider', '/provider': '/provider', '/providers': '/provider', '/decade': '/decades', '/random': '/surprise', '/vi': '/videos', '/videos': '/videos', '/a': '/archive', '/archive': '/archive', '/m': '/menu', '/b': '/browse', '/collection': '/collections', '/version': '/version', '/?': '/help',
+            '/p': '/provider', '/provider': '/provider', '/providers': '/provider', '/decade': '/decades', '/random': '/surprise', '/vi': '/videos', '/videos': '/videos', '/a': '/archive', '/archive': '/archive', '/fm': '/fmovies', '/fmovies': '/fmovies', '/em': '/embeds', '/embeds': '/embeds', '/m': '/menu', '/b': '/browse', '/collection': '/collections', '/version': '/version', '/?': '/help',
         }
         cmd = command_aliases.get(cmd, cmd)
 
@@ -350,6 +350,12 @@ class CinemaCLI(ListScreens, HomeScreens, SearchScreens, TitleScreens, PlaybackS
             return True
         elif cmd == '/archive':
             await self.open_provider('archive')
+            return True
+        elif cmd == '/fmovies':
+            await self.open_provider('fmovies')
+            return True
+        elif cmd == '/embeds':
+            await self.open_provider('embeds')
             return True
         elif cmd == '/videos':
             await self.open_provider('folders')

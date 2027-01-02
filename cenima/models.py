@@ -11,10 +11,18 @@ from urllib.parse import urlsplit, urlunsplit, unquote
 _TOPCINEMA_NAME = r"topcine+maa?"
 # "topcineema" mirrors once had host-specific identities; saved state still holds them.
 _FORMER_MIRROR_HOSTS = ("topcineema.co", "topcineema.guru", "topcineema.com", "topcineema.info")
+# FMovies mirrors come and go; one host is enough to name a page.
+_FMOVIES_HOSTS = ("fmovies.co", "fmovies.ps", "fmovies.hn", "solarmoviez.to",
+                  "netflixmovie.cc", "0gomovies.sx")
 
 
 def is_topcinema_host(host) -> bool:
     return bool(re.search(_TOPCINEMA_NAME, (host or "").lower()))
+
+
+def is_fmovies_host(host) -> bool:
+    host = (host or "").lower()
+    return host in _FMOVIES_HOSTS or host.endswith(".fmovies.co") or host.endswith(".0gomovies.sx")
 
 
 def _plain_url(parts, scheme=None, host=None) -> str:
@@ -28,6 +36,8 @@ def canonical_content_url(url: str) -> str:
     host = (parts.hostname or "").lower()
     if re.fullmatch(_TOPCINEMA_NAME + r"\.[a-z]+", host):
         return "topcinema:" + unquote(parts.path).rstrip("/") + ("?" + parts.query if parts.query else "")
+    if is_fmovies_host(host) and unquote(parts.path).startswith("/film/"):
+        return "fmovies:" + unquote(parts.path).rstrip("/") + ("?" + parts.query if parts.query else "")
     return _plain_url(parts)
 
 
@@ -214,4 +224,3 @@ class HistoryItem(BaseModel):
 class HistoryResponse(BaseModel):
     items: List[WatchProgress] = Field(default_factory=list)
     total: int = 0
-

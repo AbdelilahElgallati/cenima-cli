@@ -1,5 +1,7 @@
 import logging
 import re
+import base64
+import json
 from urllib.parse import urlparse, urljoin
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -7,6 +9,15 @@ from curl_cffi import requests
 from .providers.base import StreamURL
 
 logger = logging.getLogger(__name__)
+
+# Hosts whose embed pages need their own extractor. The patterns below follow
+# AutoFlix-CLI (https://github.com/PaulExplorer/autoflix-cli, GPL-3.0, the same
+# licence as this project), which in turn credits ResolveURL and
+# mediaflow-proxy; the Filemoon API flow comes from mediaflow-proxy too.
+FILEMOON_HOSTS = ('filemoon',)
+VOE_HOSTS = ('voe.', 'jeremyparticipantanything')
+VIDMOLY_HOSTS = ('vidmoly',)
+GENERIC_HOSTS = ('vidrift', 'netoda', 'streamhide', 'earnvids', 'lukvid', 'vidhide')
 
 class ServerProcessor:
     """Universal multi-server video extractor supporting VidTube, UpDown, Mdiaload, BowFile, Ddownload, 1CloudFile, etc."""
@@ -91,6 +102,277 @@ class ServerProcessor:
             return None
         except Exception:
             return None
+
+    # --- Generic embed extraction (AutoFlix common.py patterns) ---
+
+    def _unpack_all(self, html):
+        """Raw page plus every Dean Edwards packed block, unpacked."""
+        parts = [html]
+        packer_regex = r"return\s+p}\s*\(\s*(['\"])(.*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])(.*?)\5\.split\(\s*['\"]\|['\"]\s*\)\s*\)"
+        for match in re.finditer(packer_regex, html, re.DOTALL):
+            try:
+                parts.append(self._unpack(match.group(2), int(match.group(3)),
+                                          int(match.group(4)), match.group(6).split('|')))
+            except Exception:
+                continue
+        return "\n".join(parts)
+
+    @staticmethod
+    def _hls_in(text, base_url):
+        for name in (r'master\.txt', r'master\.m3u8', r'\.m3u8'):
+            match = re.search(r"(https?://[^\"'\\\s<>]*" + name + r"[^\"'\\\s<>]*)", text)
+            if match:
+                return urljoin(base_url, match.group(1))
+        return None
+
+    @staticmethod
+    def _mp4_in(text, base_url):
+        match = re.search(r"(https?://[^\"'\\\s<>]*\.(?:mp4|webm|m4v|mov)[^\"'\\\s<>]*)", text)
+        return urljoin(base_url, match.group(1)) if match else None
+
+    def _generic_in(self, text, base_url):
+        """Best direct link in a page: streamhide links, jwplayer, HLS, then MP4."""
+        match = re.search(r"links\s*=\s*(\{[^;]*\})", text)
+        if match:
+            try:
+                links = json.loads(match.group(1).replace("\\/", "/"))
+            except (ValueError, TypeError):
+                links = {}
+            if isinstance(links, dict):
+                for key in ('hls4', 'hls3', 'hls2'):
+                    if links.get(key):
+                        return urljoin(base_url, str(links[key]).strip())
+        match = re.search(r"sources\s*:\s*\[\s*\{\s*file\s*:\s*[\"']([^\"']+)[\"']", text)
+        if match:
+            return urljoin(base_url, match.group(1).strip())
+        return self._hls_in(text, base_url) or self._mp4_in(text, base_url)
+
+    def _extract_generic(self, url, headers, referer=None, depth=3):
+        """Fetch an embed page and pull its direct link out; follow one iframe hop."""
+        page_headers = dict(headers)
+        if referer:
+            page_headers['Referer'] = referer
+        try:
+            resp = self.session.get(url, headers=page_headers, timeout=10)
+        except Exception as exc:
+            logger.debug("Generic embed fetch failed for %s: %s", url, exc)
+            self.last_error = f'{type(exc).__name__}: {exc}'
+            return None
+        if resp.status_code != 200 or not resp.text:
+            self.last_error = f'HTTP {resp.status_code} while opening the embed page.'
+            return None
+        page_url = str(resp.url or url)
+        direct = self._generic_in(self._unpack_all(resp.text), page_url)
+        if direct:
+            return StreamURL(direct, referer=page_url,
+                             headers={'Referer': page_url,
+                                      'User-Agent': page_headers.get('User-Agent', self.headers.get('User-Agent', ''))})
+        if depth > 0:
+            soup = BeautifulSoup(resp.text, 'html.parser')
+            frame = soup.find('iframe', src=True)
+            if frame:
+                nested = urljoin(page_url, frame['src'])
+                if nested != page_url:
+                    return self._extract_generic(nested, page_headers, referer=page_url, depth=depth - 1)
+        self.last_error = 'The embed page did not contain a direct media link.'
+        return None
+
+    def _extract_vidmoly(self, url, headers):
+        """Vidmoly answers an iframe-style request with the link in the page."""
+        page_headers = {k: v for k, v in headers.items() if k.lower() != 'referer'}
+        page_headers.update({'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate',
+                             'Sec-Fetch-Site': 'cross-site', 'Upgrade-Insecure-Requests': '1'})
+        try:
+            resp = self.session.get(url, headers=page_headers, timeout=10)
+        except Exception as exc:
+            logger.debug("Vidmoly fetch failed for %s: %s", url, exc)
+            self.last_error = f'{type(exc).__name__}: {exc}'
+            return None
+        if resp.status_code != 200:
+            self.last_error = f'HTTP {resp.status_code} while opening the embed page.'
+            return None
+        direct = self._hls_in(resp.text, str(resp.url or url)) or self._generic_in(resp.text, str(resp.url or url))
+        if direct:
+            return StreamURL(direct, referer=str(resp.url or url),
+                             headers={'Referer': str(resp.url or url),
+                                      'User-Agent': page_headers.get('User-Agent', self.headers.get('User-Agent', ''))})
+        self.last_error = 'The embed page did not contain a direct media link.'
+        return None
+
+    # --- Filemoon (mediaflow-proxy flow, via AutoFlix) ---
+
+    @staticmethod
+    def _filemoon_b64url(data):
+        padded = str(data).replace('-', '+').replace('_', '/')
+        padded += '=' * (-len(padded) % 4)
+        return base64.b64decode(padded)
+
+    @classmethod
+    def _filemoon_select(cls, playback, key_parts):
+        """Version "n" (1..20) uses parts [n, 31-n]; anything else uses all parts."""
+        try:
+            index = int(str(playback.get('version', '')).strip())
+        except (TypeError, ValueError):
+            return key_parts
+        if not 1 <= index <= 20:
+            return key_parts
+        wanted = (index, 31 - index)
+        if any(i < 1 or i > len(key_parts) for i in wanted):
+            return key_parts
+        selected = [key_parts[i - 1] for i in wanted]
+        return selected if all(isinstance(p, str) and p for p in selected) else key_parts
+
+    def _extract_filemoon(self, url, headers):
+        parsed = urlparse(url)
+        code = parsed.path.rstrip('/').split('/')[-1] or ''
+        if not code or code in ('e', 'd', 'embed'):
+            return self._extract_generic(url, headers, referer=url)
+        api_url = f'{parsed.scheme}://{parsed.netloc}/api/videos/{code}'
+        api_headers = dict(headers)
+        api_headers.setdefault('Referer', url)
+        try:
+            resp = self.session.get(api_url, headers=api_headers, timeout=10)
+            if resp.status_code in (404, 410):
+                self.last_error = 'This video is no longer available on its server.'
+                return None
+            if resp.status_code != 200:
+                self.last_error = f'HTTP {resp.status_code} while opening the embed page.'
+                return None
+            data = resp.json()
+        except Exception as exc:
+            logger.debug("Filemoon API failed for %s: %s", url, exc)
+            self.last_error = f'{type(exc).__name__}: {exc}'
+            return None
+        if isinstance(data, dict) and data.get('error'):
+            self.last_error = 'This video is no longer available on its server.'
+            return None
+        playback = (data.get('playback') or {}) if isinstance(data, dict) else {}
+        key_parts = playback.get('key_parts') or []
+        if not key_parts or not playback.get('payload') or not playback.get('iv'):
+            return self._extract_generic(url, headers, referer=url)
+        try:
+            from Crypto.Cipher import AES
+        except ImportError:
+            self.last_error = ('Filemoon needs the pycryptodome package to open its links. '
+                               'Install the download extra: pip install "cenima-cli[download]"')
+            return None
+        try:
+            parts = [p for p in self._filemoon_select(playback, key_parts) if isinstance(p, str) and p]
+            key = b''.join(self._filemoon_b64url(p) for p in parts)
+            iv = self._filemoon_b64url(playback['iv'])
+            payload = self._filemoon_b64url(playback['payload'])
+            cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
+            video = json.loads(cipher.decrypt_and_verify(payload[:-16], payload[-16:]).decode('utf-8'))
+        except Exception as exc:
+            logger.debug("Filemoon decrypt failed for %s: %s", url, exc)
+            self.last_error = 'The Filemoon link could not be read.'
+            return None
+        sources = video.get('sources') or []
+        for wanted in ('application/vnd.apple.mpegurl', None):
+            for source in sources:
+                if isinstance(source, dict) and source.get('url') and (
+                        wanted is None or source.get('mime_type') == wanted):
+                    return StreamURL(source['url'], referer=url,
+                                     headers={'Referer': url, 'User-Agent': headers.get('User-Agent', self.headers.get('User-Agent', ''))})
+        self.last_error = 'The embed page did not contain a direct media link.'
+        return None
+
+    # --- Voe (ResolveURL decode, via AutoFlix) ---
+
+    @staticmethod
+    def _voe_b64decode(data):
+        data = str(data).strip()
+        data += '=' * (-len(data) % 4)
+        return base64.b64decode(data).decode('utf-8')
+
+    @classmethod
+    def _voe_decode(cls, ct, luts):
+        lut = [''.join(('\\' + x) if x in '.*+?^${}()|[]\\' else x for x in i)
+               for i in luts[2:-2].split("','")]
+        txt = ''
+        for ch in ct:
+            x = ord(ch)
+            if 64 < x < 91:
+                x = (x - 52) % 26 + 65
+            elif 96 < x < 123:
+                x = (x - 84) % 26 + 97
+            txt += chr(x)
+        for pattern in lut:
+            txt = re.sub(pattern, '', txt)
+        decoded = cls._voe_b64decode(txt)
+        txt = ''.join(chr(ord(c) - 3) for c in decoded)
+        return json.loads(cls._voe_b64decode(txt[::-1]))
+
+    def _extract_voe(self, url, headers):
+        page_url, html = url, ''
+        try:
+            for _ in range(3):
+                resp = self.session.get(page_url, headers=headers, timeout=10)
+                if resp.status_code != 200:
+                    self.last_error = f'HTTP {resp.status_code} while opening the embed page.'
+                    return None
+                html = resp.text
+                page_url = str(resp.url or page_url)
+                hop = re.search(r"window\.location\.href\s*=\s*'([^']+)", html)
+                if not hop:
+                    break
+                page_url = hop.group(1)
+        except Exception as exc:
+            logger.debug("Voe fetch failed for %s: %s", url, exc)
+            self.last_error = f'{type(exc).__name__}: {exc}'
+            return None
+        match = re.search(r'json">\s*\[\s*"([^"]+)"', html)
+        if not match:
+            direct = self._generic_in(html, page_url)
+            if direct:
+                return StreamURL(direct, referer=page_url,
+                                 headers={'Referer': page_url, 'User-Agent': headers.get('User-Agent', self.headers.get('User-Agent', ''))})
+            self.last_error = 'The embed page did not contain a direct media link.'
+            return None
+        ct = match.group(1)
+        page_host = urlparse(page_url).netloc
+        following = re.search(r'</script>\s*<script[^>]*\bsrc="([^"]+)', html[match.end():match.end() + 500])
+        srcs = [m.group(1) for m in re.finditer(r'<script[^>]*\bsrc="([^"]+)', html)]
+        ordered = ([following.group(1)] if following else []) + srcs
+        candidates = []
+        for src in ordered:
+            js_url = urljoin(page_url, src)
+            if urlparse(js_url).netloc == page_host and js_url not in candidates:
+                candidates.append(js_url)
+        candidates.sort(key=lambda u: 0 if 'loader' in urlparse(u).path else 1)
+        data = None
+        for js_url in candidates:
+            try:
+                js_resp = self.session.get(js_url, headers=headers, timeout=10)
+            except Exception:
+                continue
+            if js_resp.status_code != 200:
+                continue
+            lut = re.search(r"(\[(?:'\W{2}'[,\]]){1,9})", js_resp.text)
+            if not lut:
+                continue
+            try:
+                decoded = self._voe_decode(ct, lut.group(1))
+            except Exception:
+                continue
+            if isinstance(decoded, dict) and (decoded.get('source') or decoded.get('file')
+                                              or decoded.get('direct_access_url') or decoded.get('fallback')):
+                data = decoded
+                break
+        if data is None:
+            self.last_error = 'The embed page did not contain a direct media link.'
+            return None
+        stream = data.get('source') or None
+        if not stream and isinstance(data.get('fallback'), list) and data['fallback']:
+            first = data['fallback'][0]
+            if isinstance(first, dict):
+                stream = first.get('file')
+        stream = stream or data.get('file') or data.get('direct_access_url')
+        if not stream:
+            self.last_error = 'The embed page did not contain a direct media link.'
+            return None
+        return StreamURL(stream, referer=page_url,
+                         headers={'Referer': page_url, 'User-Agent': headers.get('User-Agent', self.headers.get('User-Agent', ''))})
 
     @staticmethod
     def _quality_order(preferred):
@@ -283,6 +565,17 @@ class ServerProcessor:
             headers["Origin"] = referer.rstrip('/')
 
         hostname = urlparse(url).hostname or ""
+
+        # Dedicated embed hosts first: their pages are not packed-player pages,
+        # and the generic fast-path below must not spend (and misreport) a try.
+        if any(h in hostname for h in FILEMOON_HOSTS):
+            return self._extract_filemoon(url, headers)
+        if any(h in hostname for h in VOE_HOSTS):
+            return self._extract_voe(url, headers)
+        if any(h in hostname for h in VIDMOLY_HOSTS):
+            return self._extract_vidmoly(url, headers)
+        if any(h in hostname for h in GENERIC_HOSTS):
+            return self._extract_generic(url, headers, referer=referer or url)
 
         # Fast path for embed player pages with packed JS (UpDown Embed, VidTube Embed, etc.)
         if 'embed' in url.lower() or '/e/' in url.lower():

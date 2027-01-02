@@ -3,11 +3,13 @@ import threading
 
 from .archive import Archive
 from .base import Provider, ProviderProblem, StreamURL
+from .embeds import Embeds
+from .fmovies import FMovies
 from .folders import Folders
 from .topcinema import TopCinema
 
 # The first one is the default: items saved before providers existed all came from it.
-PROVIDERS = (TopCinema, Archive, Folders)
+PROVIDERS = (TopCinema, Archive, FMovies, Embeds, Folders)
 DEFAULT = TopCinema.id
 # These get an item or its address first, so its own provider must answer.
 BY_ITEM = frozenset(('get_show_details', 'fetch_season_episodes', 'fetch_episode_servers',

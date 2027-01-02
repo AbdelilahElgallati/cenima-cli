@@ -4,6 +4,8 @@ from .base import StreamURL
 VIDTUBE = ('vidtube', 'cdn-video', 'serv-stream')
 UPDOWN = ('gamescdn', 'updown')
 UQLOAD = ('uqload',)
+# Embed players whose CDNs only answer with the embed page as Referer.
+EMBED_REFERER = ('vidrift', 'filemoon', 'voe.', 'netoda', 'vidmoly')
 VIDTUBE_PAGE, UPDOWN_PAGE, UQLOAD_PAGE = 'https://down.vidtube.one/', 'https://updown.cam/', 'https://uqload.net/'
 BROWSER = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
            'Chrome/120.0.0.0 Safari/537.36')
@@ -20,13 +22,21 @@ def prepare(url, embed_url='', base_url=''):
         VIDTUBE_PAGE if _has(address, VIDTUBE) else UPDOWN_PAGE if _has(address, UPDOWN) else
         UQLOAD_PAGE if _has(address, UQLOAD) else embed_url or base_url or '')
     page = referer.lower()
+    # Vidrift and friends: the variant playlists and segments only load with
+    # the embed page itself as Referer, which the caller already supplies.
+    if embed_url and not getattr(url, 'referer', ''):
+        embed_host = embed_url.lower()
+        if _has(embed_host, EMBED_REFERER) or _has(page, EMBED_REFERER):
+            referer = embed_url
+            page = referer.lower()
     vidtube = _has(address, VIDTUBE) or _has(page, ('vidtube', 'cdn-video'))
     updown = not vidtube and (_has(address, UPDOWN) or 'updown' in page)
     if vidtube and 'vidtube' not in page:
         referer = VIDTUBE_PAGE
     elif updown and 'updown' not in page:
         referer = UPDOWN_PAGE
-    if (vidtube or updown or _has(address, UQLOAD) or 'uqload' in page) and not any(
+    if (vidtube or updown or _has(address, UQLOAD) or 'uqload' in page
+            or _has(page, EMBED_REFERER)) and not any(
             key.lower() == 'user-agent' for key in headers):
         headers['User-Agent'] = BROWSER
     # VidTube also checks how the connection is made, which only the proxy gets right.
@@ -35,4 +45,4 @@ def prepare(url, embed_url='', base_url=''):
 
 def needs_context(host):
     """Hosts whose links only work with the right referer, so other download managers fail."""
-    return _has(host or '', VIDTUBE + ('gamescdn',) + UQLOAD)
+    return _has(host or '', VIDTUBE + ('gamescdn',) + UQLOAD + EMBED_REFERER)

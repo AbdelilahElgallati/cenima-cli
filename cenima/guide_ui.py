@@ -35,6 +35,8 @@ MENU = (
 OTHER_COMMANDS = (
     ('/menu', 'Show every action in one list'),
     ('/archive', 'Use Internet Archive, and show its lists'),
+    ('/fmovies', 'Use FMovies, and show its lists'),
+    ('/embeds', 'Use Embeds, and show its lists'),
     ('/videos', 'Use your own video files, and show them'),
     ('/1 /2 /3', 'Continue a title listed on the home screen'),
     ('/export', 'Save your settings to a file'),
