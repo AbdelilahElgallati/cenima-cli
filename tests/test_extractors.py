@@ -81,7 +81,7 @@ def _b64url(data: bytes) -> str:
 
 
 def test_filemoon_api_payload_is_decrypted():
-    AES = pytest.importorskip('Crypto.Cipher', reason='pycryptodome not installed')
+    AES = pytest.importorskip('Crypto.Cipher.AES', reason='pycryptodome not installed')
     embed = 'https://filemoon.sx/e/abc123'
     api = 'https://filemoon.sx/api/videos/abc123'
     key_parts = [_b64url(bytes([i]) * 16) for i in range(1, 32)]
@@ -90,7 +90,7 @@ def test_filemoon_api_payload_is_decrypted():
     plain = json.dumps({'sources': [{'mime_type': 'video/mp4', 'url': 'https://cdn.example/f.mp4'},
                                     {'mime_type': 'application/vnd.apple.mpegurl',
                                      'url': 'https://cdn.example/f.m3u8'}]}).encode()
-    cipher = AES.AES.new(key, AES.AES.MODE_GCM, nonce=iv)
+    cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
     payload = cipher.encrypt(plain) + cipher.digest()
     body = json.dumps({'playback': {'version': '1', 'key_parts': key_parts,
                                     'payload': _b64url(payload), 'iv': _b64url(iv)}})
